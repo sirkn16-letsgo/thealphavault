@@ -1,0 +1,134 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: predmarket-postgres
+    environment:
+      POSTGRES_USER: predmarket
+      POSTGRES_PASSWORD: predmarket
+      POSTGRES_DB: predmarket
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U predmarket"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: predmarket-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: predmarket-backend
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: predmarket-celery-worker
+    env_file: .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - backend
+      - redis
+    command: celery -A app.tasks.celery_app worker --loglevel=info
+
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: predmarket-celery-beat
+    env_file: .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - backend
+      - redis
+    command: celery -A app.tasks.celery_app beat --loglevel=info
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: predmarket-frontend
+    env_file: .env
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - backend
+    command: npm run dev
+
+  bot-momentum:
+    build:
+      context: ./bots
+      dockerfile: strategy-1-momentum/Dockerfile
+    container_name: predmarket-bot-momentum
+    env_file: .env
+    environment:
+      STRATEGY_ID: momentum
+      BOT_MODE: paper
+    ports:
+      - "8081:8080"
+    depends_on:
+      - backend
+
+  bot-mean-revert:
+    build:
+      context: ./bots
+      dockerfile: strategy-2-mean-revert/Dockerfile
+    container_name: predmarket-bot-mean-revert
+    env_file: .env
+    environment:
+      STRATEGY_ID: mean-revert
+      BOT_MODE: paper
+    ports:
+      - "8082:8080"
+    depends_on:
+      - backend
+
+  bot-volatility:
+    build:
+      context: ./bots
+      dockerfile: strategy-3-volatility/Dockerfile
+    container_name: predmarket-bot-volatility
+    env_file: .env
+    environment:
+      STRATEGY_ID: volatility
+      BOT_MODE: paper
+    ports:
+      - "8083:8080"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
